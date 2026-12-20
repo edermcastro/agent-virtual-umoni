@@ -292,6 +292,42 @@
       transform: scale(1.08);
     }
 
+    /* Botão mute do microfone (à esquerda do botão copiar) */
+    button#mute-btn {
+      position: absolute;
+      top: 7px;
+      right: 67px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 1px solid rgba(80, 215, 255, 0.35);
+      background: rgba(8, 22, 44, 0.72);
+      color: rgba(160, 235, 255, 0.9);
+      font-size: 12px;
+      line-height: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 300;
+      pointer-events: auto;
+      box-shadow: 0 0 10px rgba(40, 180, 255, 0.35);
+      transition: background 0.15s ease, transform 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+      text-shadow: 0 0 6px rgba(80, 220, 255, 0.9);
+    }
+    button#mute-btn:hover {
+      background: rgba(20, 60, 110, 0.9);
+      color: #ffffff;
+      transform: scale(1.08);
+    }
+    button#mute-btn.muted {
+      border-color: rgba(255, 95, 95, 0.75);
+      background: rgba(95, 16, 24, 0.85);
+      color: #ff9a9a;
+      box-shadow: 0 0 12px rgba(255, 70, 70, 0.55);
+      text-shadow: 0 0 6px rgba(255, 90, 90, 0.9);
+    }
+
     /* Menu suspenso para escolher qual resposta copiar */
     #copy-menu {
       position: absolute;
@@ -387,6 +423,9 @@
   <!-- Botão invisível de ativação de áudio -->
   <button id="voice-btn" aria-label="Clique para falar com o Umoni"></button>
 
+  <!-- Botão mute do microfone (à esquerda do botão copiar) -->
+  <button id="mute-btn" title="Silenciar microfone" aria-label="Silenciar microfone">&#127908;</button>
+
   <!-- Botão de copiar respostas (à esquerda das configurações) -->
   <button id="copy-btn" title="Copiar resposta" aria-label="Copiar resposta">&#128203;</button>
   <div id="copy-menu" role="menu" aria-label="Escolher resposta para copiar"></div>
@@ -455,9 +494,11 @@
       currentFace = state;
     }
 
+    const muteBtn = document.getElementById('mute-btn');
     const copyBtn = document.getElementById('copy-btn');
     const copyMenu = document.getElementById('copy-menu');
     const recentReplies = [];
+    let isMicMuted = false;
 
     let replyTimer = null;
     function showReply(text, durationMs = 4500) {
@@ -584,7 +625,7 @@
       if ('speechSynthesis' in window) window.speechSynthesis.cancel();
     }
 
-    async function playAudioBase64(base64, robotVoice) {
+    async function playAudioBase64(base64, robotVoice, onPlayStart) {
       stopActiveTts();
       const bin = atob(base64);
       const bytes = new Uint8Array(bin.length);
@@ -662,6 +703,7 @@
           resolve();
         };
 
+        if (typeof onPlayStart === 'function') onPlayStart();
         pumpEnergy();
         src.start(0);
       });
@@ -712,16 +754,26 @@
     async function speak(text) {
       stopActiveTts();
       isSpeakingNow = true;
-      showReply(text, Math.max(4500, text.length * 75));
-      setStatus('Falando…', 'speaking');
-      face.setSpeaking(true);
+      // Enquanto o TTS sintetiza e decodifica o áudio -> Processando (olhos verdes)
+      setStatus('Processando…', 'idle');
+      face.setThinking(false);
+      face.setSpeaking(false);
+      face.setProcessing(true);
 
-      // 1. Tenta síntese de voz configurada (Thalita/Neurais BR gratuitas)
+      const enterSpeakingState = () => {
+        face.setProcessing(false);
+        showReply(text, Math.max(4500, text.length * 75));
+        setStatus('Falando…', 'speaking');
+        face.setSpeaking(true);
+      };
+
+      // 1. Tenta síntese de voz configurada (Piper local offline ou Neural BR)
       try {
         const res = await window.umoni.synthesizeSpeech(text);
         if (res && res.status === 'ok' && res.audioBase64) {
-          await playAudioBase64(res.audioBase64, res.robotVoice !== false);
+          await playAudioBase64(res.audioBase64, res.robotVoice !== false, enterSpeakingState);
           isSpeakingNow = false;
+          face.setProcessing(false);
           face.setSpeaking(false);
           if (!isRecording) setStatus('Pronto', 'idle');
           return;
@@ -733,6 +785,7 @@
       // 2. Fallback: Web Speech API offline
       if (!('speechSynthesis' in window)) {
         isSpeakingNow = false;
+        face.setProcessing(false);
         face.setSpeaking(false);
         if (!isRecording) setStatus('Pronto', 'idle');
         return;
@@ -747,14 +800,19 @@
         utter.pitch = currentGender === 'male' ? 0.90 : 1.12;
         utter.volume = 0.92;
 
+        utter.onstart = () => {
+          enterSpeakingState();
+        };
         utter.onend = () => {
           isSpeakingNow = false;
+          face.setProcessing(false);
           face.setSpeaking(false);
           if (!isRecording) setStatus('Pronto', 'idle');
           resolve();
         };
         utter.onerror = () => {
           isSpeakingNow = false;
+          face.setProcessing(false);
           face.setSpeaking(false);
           if (!isRecording) setStatus('Pronto', 'idle');
           resolve();
@@ -847,6 +905,10 @@
     }
 
     async function startRecording() {
+      if (isMicMuted) {
+        showReply('Microfone silenciado. Clique no botão de microfone para reativar.', 2600);
+        return;
+      }
       if (isRecording) return;
       pauseWakeCapture();
 
@@ -964,7 +1026,7 @@
     }
 
     async function startWakeListener() {
-      if (userConfig.wakeWordEnabled === false) {
+      if (isMicMuted || userConfig.wakeWordEnabled === false) {
         stopWakeListener();
         return;
       }
@@ -1178,6 +1240,37 @@
       if (isRecording) stopRecording();
       else startRecording();
     }
+
+    muteBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isMicMuted = !isMicMuted;
+      muteBtn.classList.toggle('muted', isMicMuted);
+      if (isMicMuted) {
+        muteBtn.innerHTML = '&#128263;';
+        muteBtn.title = 'Reativar microfone';
+        muteBtn.setAttribute('aria-label', 'Reativar microfone');
+        stopWakeListener();
+        if (isRecording) {
+          stopVadMonitor();
+          if (autoStopTimer) { clearTimeout(autoStopTimer); autoStopTimer = null; }
+          isRecording = false;
+          if (mediaRecorder) {
+            mediaRecorder.onstop = null;
+            try { mediaRecorder.stop(); } catch {}
+          }
+          releaseMic();
+        }
+        setStatus('Microfone mudo', 'idle');
+        showReply('Microfone silenciado.', 2400);
+      } else {
+        muteBtn.innerHTML = '&#127908;';
+        muteBtn.title = 'Silenciar microfone';
+        muteBtn.setAttribute('aria-label', 'Silenciar microfone');
+        setStatus('Pronto', 'idle');
+        showReply('Microfone ativado.', 2400);
+        startWakeListener();
+      }
+    });
 
     // Eventos da UI: clique alterna gravar/parar
     voiceBtn.addEventListener('click', toggleRecording);

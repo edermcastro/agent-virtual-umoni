@@ -60,6 +60,7 @@
     let currentGender = 'female';
     let speaking = false;
     let thinking = false;
+    let processing = false;
     let audioEnergy = 0;
     let time = 0;
     let blinkTimer = 0;
@@ -106,20 +107,21 @@
       ctx.restore();
     }
 
-    function drawEyes(profile, drawX, drawY, drawSize, blink, speakEnergy, thinkGlow) {
+    function drawEyes(profile, drawX, drawY, drawSize, blink, speakEnergy, thinkGlow, procGlow) {
       const rx = drawSize * 0.052;
       const ry = drawSize * 0.025;
-      const isThinking = thinkGlow > 0.01 && speakEnergy <= 0.01;
+      const isSpeaking = speakEnergy > 0.01;
+      const isProcessing = !isSpeaking && procGlow > 0.01;
+      const isThinking = !isSpeaking && !isProcessing && thinkGlow > 0.01;
 
       if (blink < 0.75) {
         ctx.save();
         if (isThinking) {
-          // Olhos mudam para laranja neon pulsante enquanto está pensando/processando
+          // Pensando -> LARANJA NEON
           const tAlpha = (1 - blink) * (0.68 + thinkGlow * 0.32);
           for (const pt of profile.eyes) {
             const ex = drawX + drawSize * pt.x;
             const ey = drawY + drawSize * pt.y;
-            // Sobrepõe a íris ciano com laranja neon
             ctx.globalCompositeOperation = 'source-over';
             const iris = ctx.createRadialGradient(ex, ey, 1, ex, ey, rx * 0.98);
             iris.addColorStop(0, `rgba(255, 220, 130, ${(tAlpha * 0.96).toFixed(3)})`);
@@ -130,7 +132,6 @@
             ctx.ellipse(ex, ey, rx * 0.98, ry * 1.18, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            // Bloom laranja neon externo
             ctx.globalCompositeOperation = 'lighter';
             const glow = ctx.createRadialGradient(ex, ey, 1, ex, ey, rx * 1.65);
             glow.addColorStop(0, `rgba(255, 120, 20, ${(tAlpha * 0.65).toFixed(3)})`);
@@ -141,19 +142,47 @@
             ctx.arc(ex, ey, rx * 1.65, 0, Math.PI * 2);
             ctx.fill();
           }
-        } else if (speakEnergy > 0.01) {
-          const openAlpha = (1 - blink) * (0.28 + speakEnergy * 0.42);
+        } else if (isProcessing) {
+          // Processando TTS -> VERDE NEON
+          const pAlpha = (1 - blink) * (0.68 + procGlow * 0.32);
+          for (const pt of profile.eyes) {
+            const ex = drawX + drawSize * pt.x;
+            const ey = drawY + drawSize * pt.y;
+            ctx.globalCompositeOperation = 'source-over';
+            const iris = ctx.createRadialGradient(ex, ey, 1, ex, ey, rx * 0.98);
+            iris.addColorStop(0, `rgba(200, 255, 220, ${(pAlpha * 0.96).toFixed(3)})`);
+            iris.addColorStop(0.45, `rgba(20, 240, 110, ${(pAlpha * 0.92).toFixed(3)})`);
+            iris.addColorStop(1, 'rgba(0, 200, 80, 0)');
+            ctx.fillStyle = iris;
+            ctx.beginPath();
+            ctx.ellipse(ex, ey, rx * 0.98, ry * 1.18, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.globalCompositeOperation = 'lighter';
+            const glow = ctx.createRadialGradient(ex, ey, 1, ex, ey, rx * 1.65);
+            glow.addColorStop(0, `rgba(60, 255, 140, ${(pAlpha * 0.65).toFixed(3)})`);
+            glow.addColorStop(0.55, `rgba(0, 215, 95, ${(pAlpha * 0.38).toFixed(3)})`);
+            glow.addColorStop(1, 'rgba(0, 180, 70, 0)');
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(ex, ey, rx * 1.65, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (isSpeaking) {
+          // Falando -> AZUL-CIANO PISCANDO / PULSANDO
+          const pulseFlash = 0.45 + 0.55 * Math.abs(Math.sin(time * 14));
+          const openAlpha = (1 - blink) * (0.25 + speakEnergy * 0.65) * pulseFlash;
           ctx.globalCompositeOperation = 'lighter';
           for (const pt of profile.eyes) {
             const ex = drawX + drawSize * pt.x;
             const ey = drawY + drawSize * pt.y;
-            const g = ctx.createRadialGradient(ex, ey, 1, ex, ey, rx * 1.35);
-            g.addColorStop(0, `rgba(120, 235, 255, ${openAlpha.toFixed(3)})`);
-            g.addColorStop(0.5, `rgba(0, 180, 255, ${(openAlpha * 0.55).toFixed(3)})`);
+            const g = ctx.createRadialGradient(ex, ey, 1, ex, ey, rx * 1.55);
+            g.addColorStop(0, `rgba(160, 245, 255, ${openAlpha.toFixed(3)})`);
+            g.addColorStop(0.5, `rgba(0, 195, 255, ${(openAlpha * 0.65).toFixed(3)})`);
             g.addColorStop(1, 'rgba(0, 180, 255, 0)');
             ctx.fillStyle = g;
             ctx.beginPath();
-            ctx.arc(ex, ey, rx * 1.35, 0, Math.PI * 2);
+            ctx.arc(ex, ey, rx * 1.55, 0, Math.PI * 2);
             ctx.fill();
           }
         }
@@ -250,7 +279,8 @@
         : 0;
       const speakEnergy = Math.max(speechWave, audioEnergy);
       const thinkGlow = thinking ? (0.45 + 0.35 * Math.sin(time * 5.2)) : 0;
-      const activeGlow = Math.max(speakEnergy, thinkGlow);
+      const procGlow = processing ? (0.50 + 0.35 * Math.sin(time * 6.5)) : 0;
+      const activeGlow = Math.max(speakEnergy, thinkGlow, procGlow);
 
       ctx.clearRect(0, 0, W, H);
 
@@ -277,8 +307,8 @@
         ctx.drawImage(sprites[currentGender], drawX, drawY, drawSize, drawSize);
         ctx.shadowBlur = 0;
 
-        drawEyes(profile, drawX, drawY, drawSize, blink, speakEnergy, thinkGlow);
-        drawVoiceFX(profile, drawX, drawY, drawSize, speakEnergy, thinkGlow);
+        drawEyes(profile, drawX, drawY, drawSize, blink, speakEnergy, thinkGlow, procGlow);
+        drawVoiceFX(profile, drawX, drawY, drawSize, speakEnergy, Math.max(thinkGlow, procGlow));
 
         ctx.restore();
       }
@@ -294,6 +324,9 @@
       },
       setThinking(val) {
         thinking = Boolean(val);
+      },
+      setProcessing(val) {
+        processing = Boolean(val);
       },
       setGender(gender) {
         currentGender = gender === 'male' ? 'male' : 'female';
